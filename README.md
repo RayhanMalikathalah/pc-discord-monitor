@@ -5,7 +5,7 @@ Sends CPU temperature, CPU power (watts), load, RAM, disk and uptime to a Discor
 
 | | Windows | Linux |
 |---|---|---|
-| Interface | Window (no arguments) or CLI | CLI |
+| Interface | GUI | CLI |
 | Temperature | Core Temp or LibreHardwareMonitor | hwmon (coretemp, k10temp, zenpower, ARM) |
 | Power | Core Temp or LibreHardwareMonitor | Intel RAPL (needs root) |
 
