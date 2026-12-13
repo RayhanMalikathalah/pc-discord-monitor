@@ -35,7 +35,7 @@ impl App {
         app
     }
 
-    fn save(&self) -> bool {
+    fn save_config(&self) -> bool {
         match config::save(&self.cfg) {
             Ok(_) => {
                 monitor::log(&self.log, "Pengaturan disimpan.");
@@ -56,7 +56,7 @@ impl App {
             );
             return;
         }
-        self.save();
+        self.save_config();
         let stop = Arc::new(AtomicBool::new(false));
         self.stop = Some(stop.clone());
         let (cfg, lg) = (self.cfg.clone(), self.log.clone());
@@ -188,7 +188,7 @@ impl eframe::App for App {
         });
 
         if do_save {
-            self.save();
+            self.save_config();
         }
         if do_test {
             self.test();
