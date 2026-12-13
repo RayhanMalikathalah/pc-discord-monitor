@@ -1,4 +1,5 @@
 use crate::config::Config;
+use crate::coretemp;
 use serde_json::{json, Value};
 use std::{
     error::Error,
@@ -32,12 +33,12 @@ pub fn log(l: &Log, msg: impl AsRef<str>) {
     }
 }
 
-struct Reading {
-    hardware: String,
-    category: String,
-    name: String,
-    text: String,
-    num: f64,
+pub struct Reading {
+    pub hardware: String,
+    pub category: String,
+    pub name: String,
+    pub text: String,
+    pub num: f64,
 }
 
 const CATEGORIES: [&str; 5] = ["Temperatures", "Powers", "Load", "Fans", "Clocks"];
@@ -167,16 +168,30 @@ fn host_name(cfg: &Config) -> String {
     }
 }
 
+fn read_sensors(cfg: &Config) -> Result<(Vec<Reading>, String), String> {
+    let lhm = || {
+        fetch_sensors(&cfg.lhm_url)
+            .map(|r| (r, "LibreHardwareMonitor".to_string()))
+            .map_err(|e| format!("LibreHardwareMonitor tidak terjangkau: {e}"))
+    };
+    match cfg.source.as_str() {
+        "lhm" => lhm(),
+        "auto" => coretemp::read().or_else(|e1| lhm().map_err(|e2| format!("{e1} | {e2}"))),
+        _ => coretemp::read(),
+    }
+}
+
 pub fn run(cfg: Config, stop: Arc<AtomicBool>, lg: Log) {
     let mut sys = System::new_all();
     sleep(Duration::from_millis(500));
     let host = host_name(&cfg);
     log(&lg, format!("Monitoring '{host}' dimulai, interval {} detik.", cfg.interval_secs));
     let mut last_alert: Option<Instant> = None;
+    let mut diag_logged = false;
 
     while !stop.load(Ordering::Relaxed) {
         sys.refresh_all();
-        let sensors = fetch_sensors(&cfg.lhm_url);
+        let sensors = read_sensors(&cfg);
 
         let cpu_name = sys
             .cpus()
@@ -208,7 +223,13 @@ pub fn run(cfg: Config, stop: Arc<AtomicBool>, lg: Log) {
 
         let mut alerts: Vec<String> = Vec::new();
         match &sensors {
-            Ok(list) => {
+            Ok((list, diag)) => {
+                if !diag_logged {
+                    let t = list.iter().filter(|r| r.category == "Temperatures").count();
+                    let w = list.iter().filter(|r| r.category == "Powers").count();
+                    log(&lg, format!("{diag} | suhu: {t}, daya: {w}"));
+                    diag_logged = true;
+                }
                 fields.extend(sensor_fields(list));
                 for r in list {
                     if r.num.is_nan() {
@@ -223,10 +244,10 @@ pub fn run(cfg: Config, stop: Arc<AtomicBool>, lg: Log) {
                 }
             }
             Err(e) => {
-                log(&lg, format!("Sensor tidak terjangkau: {e}"));
+                log(&lg, format!("Sensor: {e}"));
                 fields.push(json!({
                     "name": "Sensor",
-                    "value": truncate(format!("LibreHardwareMonitor tidak terjangkau: {e}"), 1000),
+                    "value": truncate(e.to_string(), 1000),
                     "inline": false
                 }));
             }
