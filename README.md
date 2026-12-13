@@ -1,3 +1,4 @@
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 # PC Discord Monitor
 
 Sends CPU temperature, CPU power (watts), load, RAM, disk and uptime to a Discord webhook, with alerts when thresholds are exceeded. One codebase for Windows and Linux.
