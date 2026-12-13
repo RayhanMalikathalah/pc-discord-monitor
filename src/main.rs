@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod config;
+mod coretemp;
 mod monitor;
 
 use config::Config;
@@ -116,6 +117,20 @@ impl eframe::App for App {
                             .hint_text("kosong = hostname")
                             .desired_width(300.0),
                     );
+                    ui.end_row();
+
+                    ui.label("Sumber sensor");
+                    egui::ComboBox::from_id_source("source")
+                        .selected_text(match self.cfg.source.as_str() {
+                            "lhm" => "LibreHardwareMonitor",
+                            "auto" => "Otomatis (Core Temp, lalu LHM)",
+                            _ => "Core Temp",
+                        })
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.cfg.source, "coretemp".to_string(), "Core Temp");
+                            ui.selectable_value(&mut self.cfg.source, "lhm".to_string(), "LibreHardwareMonitor");
+                            ui.selectable_value(&mut self.cfg.source, "auto".to_string(), "Otomatis (Core Temp, lalu LHM)");
+                        });
                     ui.end_row();
 
                     ui.label("URL LibreHardwareMonitor");
