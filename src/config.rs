@@ -5,6 +5,7 @@ use std::{fs, path::PathBuf};
 #[serde(default)]
 pub struct Config {
     pub webhook_url: String,
+    pub source: String,
     pub lhm_url: String,
     pub interval_secs: u64,
     pub temp_alert_c: f64,
@@ -18,6 +19,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             webhook_url: String::new(),
+            source: "coretemp".into(),
             lhm_url: "http://localhost:8085/data.json".into(),
             interval_secs: 60,
             temp_alert_c: 85.0,
