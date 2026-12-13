@@ -1,26 +1,52 @@
 name: build
 on:
   push:
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release
+      - run: cp target/release/pc-discord-monitor.exe pc-discord-monitor-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: pc-discord-monitor-windows
-          path: target/release/pc-discord-monitor.exe
+          name: windows
+          path: pc-discord-monitor-windows-x64.exe
   linux:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: cargo build --release
+      - run: |
+          mkdir dist
+          cp target/release/pc-discord-monitor install.sh pc-discord-monitor.service dist/
+          chmod +x dist/install.sh dist/pc-discord-monitor
+          tar czf pc-discord-monitor-linux-x86_64.tar.gz -C dist .
       - uses: actions/upload-artifact@v4
         with:
-          name: pc-discord-monitor-linux
-          path: |
-            target/release/pc-discord-monitor
-            install.sh
-            pc-discord-monitor.service
+          name: linux
+          path: pc-discord-monitor-linux-x86_64.tar.gz
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "$TAG" --generate-notes
+          gh release upload "$TAG" dist/* --clobber
