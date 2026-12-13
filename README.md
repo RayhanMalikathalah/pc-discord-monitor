@@ -25,5 +25,4 @@ Install as a systemd service:
 
 Logs: `journalctl -u pc-discord-monitor -f`
 
-## Build
-`cargo build --release`, or push to GitHub and download the binaries from the Actions artifacts.
+
