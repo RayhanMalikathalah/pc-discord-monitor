@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -23,7 +26,7 @@ impl Default for Config {
             lhm_url: "http://localhost:8085/data.json".into(),
             interval_secs: 60,
             temp_alert_c: 85.0,
-            power_alert_w: 200.0,
+            power_alert_w: 150.0,
             alert_cooldown_secs: 300,
             pc_name: String::new(),
             auto_start: false,
@@ -31,23 +34,33 @@ impl Default for Config {
     }
 }
 
-pub fn path() -> PathBuf {
+pub fn default_path() -> PathBuf {
     let mut p = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
     p.pop();
     p.push("config.toml");
     p
 }
 
-pub fn load() -> Config {
-    fs::read_to_string(path())
-        .ok()
-        .and_then(|s| toml::from_str(&s).ok())
-        .unwrap_or_default()
+pub fn load(path: &Path) -> Result<Config, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    toml::from_str(&text).map_err(|e| format!("Invalid config: {e}"))
 }
 
-pub fn save(cfg: &Config) -> Result<(), String> {
+pub fn save(path: &Path, cfg: &Config) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        if !dir.as_os_str().is_empty() {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        }
+    }
     let text = toml::to_string_pretty(cfg).map_err(|e| e.to_string())?;
-    fs::write(path(), text).map_err(|e| e.to_string())
+    fs::write(path, text).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
 }
 
 pub fn webhook_valid(url: &str) -> bool {

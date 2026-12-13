@@ -1,16 +1,29 @@
 # PC Discord Monitor
 
-Aplikasi Windows dengan jendela pengaturan. Mengirim suhu, daya (watt), CPU/RAM/disk/uptime ke Discord webhook secara berkala, plus alert jika melewati ambang.
+Sends CPU temperature, CPU power (watts), load, RAM, disk and uptime to a Discord webhook, with alerts when thresholds are exceeded. One codebase for Windows and Linux.
 
-## Cara pakai
-1. Jalankan **LibreHardwareMonitor** sebagai Administrator, lalu *Options -> Remote Web Server -> Run*.
-2. Jalankan `pc-discord-monitor.exe`.
-3. Tempel Webhook URL, atur ambang alert, klik **Tes kirim**, lalu **Mulai monitoring**.
-4. Pengaturan tersimpan otomatis di `config.toml` di sebelah exe.
+| | Windows | Linux |
+|---|---|---|
+| Interface | Window (no arguments) or CLI | CLI |
+| Temperature | Core Temp or LibreHardwareMonitor | hwmon (coretemp, k10temp, zenpower, ARM) |
+| Power | Core Temp or LibreHardwareMonitor | Intel RAPL (needs root) |
+
+## Windows
+1. Run Core Temp (or LibreHardwareMonitor with its Remote Web Server enabled).
+2. Run `pc-discord-monitor.exe`, paste the webhook URL, click Send test, then Start monitoring.
+
+## Linux
+    cargo build --release
+    sudo ./target/release/pc-discord-monitor sensors
+    sudo ./target/release/pc-discord-monitor setup
+    sudo ./target/release/pc-discord-monitor run
+
+Install as a systemd service:
+
+    chmod +x install.sh
+    sudo ./install.sh
+
+Logs: `journalctl -u pc-discord-monitor -f`
 
 ## Build
-- Lokal: `cargo build --release`
-- GitHub: push folder ini, ambil exe dari tab Actions -> artifact.
-
-## Autostart
-Centang "Mulai monitoring otomatis saat dibuka", lalu daftarkan exe di Task Scheduler (trigger "At log on", Run with highest privileges).
+`cargo build --release`, or push to GitHub and download the binaries from the Actions artifacts.

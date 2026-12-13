@@ -1,0 +1,12 @@
+[Unit]
+Description=PC Discord Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/pc-discord-monitor --config /etc/pc-discord-monitor/config.toml run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

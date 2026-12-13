@@ -1,232 +1,168 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 mod config;
-mod coretemp;
+#[cfg(windows)]
+mod gui;
 mod monitor;
+mod report;
+mod sensors;
 
-use config::Config;
-use eframe::egui;
-use monitor::Log;
 use std::{
-    sync::{atomic::AtomicBool, atomic::Ordering, Arc, Mutex},
-    thread,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::exit,
+    sync::{atomic::AtomicBool, Arc},
+    thread::sleep,
     time::Duration,
 };
 
-struct App {
-    cfg: Config,
-    show_hook: bool,
-    stop: Option<Arc<AtomicBool>>,
-    log: Log,
-}
+const HELP: &str = "PC Discord Monitor
 
-impl App {
-    fn new() -> Self {
-        let cfg = config::load();
-        let mut app = Self {
-            cfg,
-            show_hook: false,
-            stop: None,
-            log: Arc::new(Mutex::new(Vec::new())),
-        };
-        monitor::log(&app.log, "Aplikasi siap.");
-        if app.cfg.auto_start && config::webhook_valid(&app.cfg.webhook_url) {
-            app.start();
-        }
-        app
+Usage:
+  pc-discord-monitor [--config FILE] <command>
+
+Commands:
+  setup     enter the webhook and settings interactively
+  run       start monitoring (default on Linux)
+  test      send a test message to Discord
+  sensors   print the temperature and power sensors that can be read
+  help      show this help
+
+On Windows, running without a command opens the window.
+Without --config, config.toml next to the executable is used.";
+
+fn ask(prompt: &str, default: &str) -> String {
+    if default.is_empty() {
+        print!("{prompt}: ");
+    } else {
+        print!("{prompt} [{default}]: ");
     }
-
-    fn save_config(&self) -> bool {
-        match config::save(&self.cfg) {
-            Ok(_) => {
-                monitor::log(&self.log, "Pengaturan disimpan.");
-                true
-            }
-            Err(e) => {
-                monitor::log(&self.log, format!("Gagal menyimpan: {e}"));
-                false
-            }
-        }
+    let _ = io::stdout().flush();
+    let mut s = String::new();
+    if io::stdin().read_line(&mut s).unwrap_or(0) == 0 {
+        eprintln!("\nInput closed.");
+        exit(1);
     }
-
-    fn start(&mut self) {
-        if !config::webhook_valid(&self.cfg.webhook_url) {
-            monitor::log(
-                &self.log,
-                "Webhook URL tidak valid. Harus diawali https://discord.com/api/webhooks/",
-            );
-            return;
-        }
-        self.save_config();
-        let stop = Arc::new(AtomicBool::new(false));
-        self.stop = Some(stop.clone());
-        let (cfg, lg) = (self.cfg.clone(), self.log.clone());
-        thread::spawn(move || monitor::run(cfg, stop, lg));
-    }
-
-    fn stop(&mut self) {
-        if let Some(s) = self.stop.take() {
-            s.store(true, Ordering::Relaxed);
-        }
-    }
-
-    fn test(&self) {
-        if !config::webhook_valid(&self.cfg.webhook_url) {
-            monitor::log(
-                &self.log,
-                "Webhook URL tidak valid. Harus diawali https://discord.com/api/webhooks/",
-            );
-            return;
-        }
-        let (cfg, lg) = (self.cfg.clone(), self.log.clone());
-        thread::spawn(move || match monitor::send_test(&cfg) {
-            Ok(_) => monitor::log(&lg, "Tes berhasil, cek channel Discord Anda."),
-            Err(e) => monitor::log(&lg, format!("Tes gagal: {e}")),
-        });
+    let s = s.trim().to_string();
+    if s.is_empty() {
+        default.to_string()
+    } else {
+        s
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(Duration::from_millis(500));
-        let running = self.stop.is_some();
-        let (mut do_save, mut do_test, mut do_start, mut do_stop) = (false, false, false, false);
-
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("PC Discord Monitor");
-            ui.add_space(8.0);
-
-            egui::Grid::new("settings")
-                .num_columns(2)
-                .spacing([12.0, 8.0])
-                .show(ui, |ui| {
-                    ui.label("Webhook URL");
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.cfg.webhook_url)
-                                .password(!self.show_hook)
-                                .desired_width(300.0),
-                        );
-                        ui.checkbox(&mut self.show_hook, "Tampilkan");
-                    });
-                    ui.end_row();
-
-                    ui.label("Nama PC");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cfg.pc_name)
-                            .hint_text("kosong = hostname")
-                            .desired_width(300.0),
-                    );
-                    ui.end_row();
-
-                    ui.label("Sumber sensor");
-                    egui::ComboBox::from_id_source("source")
-                        .selected_text(match self.cfg.source.as_str() {
-                            "lhm" => "LibreHardwareMonitor",
-                            "auto" => "Otomatis (Core Temp, lalu LHM)",
-                            _ => "Core Temp",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.cfg.source, "coretemp".to_string(), "Core Temp");
-                            ui.selectable_value(&mut self.cfg.source, "lhm".to_string(), "LibreHardwareMonitor");
-                            ui.selectable_value(&mut self.cfg.source, "auto".to_string(), "Otomatis (Core Temp, lalu LHM)");
-                        });
-                    ui.end_row();
-
-                    ui.label("URL LibreHardwareMonitor");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.cfg.lhm_url).desired_width(300.0),
-                    );
-                    ui.end_row();
-
-                    ui.label("Interval laporan");
-                    ui.add(
-                        egui::DragValue::new(&mut self.cfg.interval_secs)
-                            .clamp_range(5..=86400)
-                            .suffix(" detik"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Alert suhu di atas");
-                    ui.add(
-                        egui::DragValue::new(&mut self.cfg.temp_alert_c)
-                            .clamp_range(30.0..=120.0)
-                            .suffix(" °C"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Alert daya di atas");
-                    ui.add(
-                        egui::DragValue::new(&mut self.cfg.power_alert_w)
-                            .clamp_range(1.0..=2000.0)
-                            .suffix(" W"),
-                    );
-                    ui.end_row();
-
-                    ui.label("Jeda antar alert");
-                    ui.add(
-                        egui::DragValue::new(&mut self.cfg.alert_cooldown_secs)
-                            .clamp_range(10..=86400)
-                            .suffix(" detik"),
-                    );
-                    ui.end_row();
-
-                    ui.label("");
-                    ui.checkbox(&mut self.cfg.auto_start, "Mulai monitoring otomatis saat dibuka");
-                    ui.end_row();
-                });
-
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                do_save = ui.button("Simpan").clicked();
-                do_test = ui.button("Tes kirim").clicked();
-                if running {
-                    do_stop = ui.button("Hentikan monitoring").clicked();
-                } else {
-                    do_start = ui.button("Mulai monitoring").clicked();
-                }
-                ui.label(if running { "Status: berjalan" } else { "Status: berhenti" });
-            });
-
-            ui.add_space(10.0);
-            ui.separator();
-            ui.label("Log");
-            let lines = self.log.lock().map(|g| g.clone()).unwrap_or_default();
-            egui::ScrollArea::vertical()
-                .stick_to_bottom(true)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    for l in &lines {
-                        ui.monospace(l);
-                    }
-                });
-        });
-
-        if do_save {
-            self.save_config();
+fn load_or_exit(path: &Path) -> config::Config {
+    let cfg = match config::load(path) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{e}");
+            eprintln!("Run first: pc-discord-monitor --config {} setup", path.display());
+            exit(1);
         }
-        if do_test {
-            self.test();
-        }
-        if do_start {
-            self.start();
-        }
-        if do_stop {
-            self.stop();
-        }
-    }
-}
-
-fn main() -> eframe::Result<()> {
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([600.0, 560.0])
-            .with_min_inner_size([520.0, 440.0]),
-        ..Default::default()
     };
-    eframe::run_native(
-        "PC Discord Monitor",
-        options,
-        Box::new(|_cc| Box::new(App::new())),
-    )
+    if !config::webhook_valid(&cfg.webhook_url) {
+        eprintln!("webhook_url in {} is not valid. Run 'setup'.", path.display());
+        exit(1);
+    }
+    cfg
+}
+
+fn setup(path: &Path) {
+    let mut cfg = config::load(path).unwrap_or_default();
+    loop {
+        let url = ask("Discord webhook URL", &cfg.webhook_url);
+        if config::webhook_valid(&url) {
+            cfg.webhook_url = url.trim().to_string();
+            break;
+        }
+        println!("Invalid URL. It must start with https://discord.com/api/webhooks/");
+    }
+    cfg.pc_name = ask("PC name (empty = hostname)", &cfg.pc_name);
+    cfg.interval_secs = ask("Report interval (seconds)", &cfg.interval_secs.to_string())
+        .parse()
+        .unwrap_or(cfg.interval_secs);
+    cfg.temp_alert_c = ask("Alert when temperature is above (C)", &cfg.temp_alert_c.to_string())
+        .parse()
+        .unwrap_or(cfg.temp_alert_c);
+    cfg.power_alert_w = ask("Alert when power is above (W)", &cfg.power_alert_w.to_string())
+        .parse()
+        .unwrap_or(cfg.power_alert_w);
+    cfg.alert_cooldown_secs = ask("Alert cooldown (seconds)", &cfg.alert_cooldown_secs.to_string())
+        .parse()
+        .unwrap_or(cfg.alert_cooldown_secs);
+
+    match config::save(path, &cfg) {
+        Ok(_) => println!("Saved to {}", path.display()),
+        Err(e) => {
+            eprintln!("Failed to save: {e}");
+            exit(1);
+        }
+    }
+    if ask("Send a test message now? (y/n)", "y").to_lowercase().starts_with('y') {
+        run_test(&cfg);
+    }
+}
+
+fn run_test(cfg: &config::Config) {
+    match report::send_test(cfg) {
+        Ok(_) => println!("Test succeeded. Check your Discord channel."),
+        Err(e) => {
+            eprintln!("Test failed: {e}");
+            exit(1);
+        }
+    }
+}
+
+fn show_sensors(path: &Path) {
+    let cfg = config::load(path).unwrap_or_default();
+    let mut sampler = sensors::Sampler::new(&cfg);
+    sleep(Duration::from_millis(1500));
+    match sampler.sample() {
+        Ok((list, note)) => {
+            if list.is_empty() {
+                println!("No temperature or power sensors found.");
+            }
+            for s in &list {
+                let unit = if s.kind == sensors::Kind::Temp { "C" } else { "W" };
+                println!("[{}] {}: {:.1} {}", s.chip, s.name, s.value, unit);
+            }
+            println!("{note}");
+        }
+        Err(e) => println!("{e}"),
+    }
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut cfg_path: PathBuf = config::default_path();
+    if let Some(i) = args.iter().position(|a| a == "--config") {
+        if i + 1 >= args.len() {
+            eprintln!("--config requires a file path.");
+            exit(2);
+        }
+        cfg_path = PathBuf::from(args[i + 1].clone());
+        args.drain(i..i + 2);
+    }
+
+    #[cfg(windows)]
+    {
+        if args.is_empty() {
+            gui::launch(&cfg_path);
+            return;
+        }
+    }
+
+    match args.first().map(String::as_str).unwrap_or("run") {
+        "setup" => setup(&cfg_path),
+        "test" => run_test(&load_or_exit(&cfg_path)),
+        "sensors" => show_sensors(&cfg_path),
+        "run" => monitor::run(
+            load_or_exit(&cfg_path),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(|m: String| println!("{m}")),
+        ),
+        "help" | "-h" | "--help" => println!("{HELP}"),
+        other => {
+            eprintln!("Unknown command: {other}\n\n{HELP}");
+            exit(2);
+        }
+    }
 }
